@@ -24,7 +24,7 @@ Do not double-click `index.html` on your computer. The map has to be opened from
 ## The buttons
 
 - **Locate** turns on GPS and shows a blue dot. The header shows the accuracy, like `GPS ± 12 m`. Drag the map and the dot stays put. Tap **Recenter** to jump back to it. Tap **GPS on** to turn it off.
-- **Layers** switches Topo and Satellite, turns layers on and off, and shows the color key. Trails, trailheads, and forest roads appear once you zoom in. Tap a trail for its name, what it is for, and how long that piece is.
+- **Layers** switches Topo and Satellite, turns layers on and off, and shows the color key. Trails, trailheads, and forest roads appear once you zoom in. Tap on or near a trail. The whole named trail lights up, and the popup shows its name, what it is for, and the total length. If several trails are under your finger, pick one from the short list.
 - **Pin** saves a waypoint at the crosshair in the middle of the map. Drag the map until the crosshair is on the spot, then give it a name, a type, and an optional note. Edit or delete it from the list. Waypoints stay on this phone only.
 - **Offline** downloads the area on the screen so you can use it with no cell service.
 - **Fish** is the stocking list. Search by water, county, or species. **Show on map** jumps to waters that have a dot.

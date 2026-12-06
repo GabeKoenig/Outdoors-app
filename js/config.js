@@ -17,6 +17,8 @@ window.UTAH = {
   // Trails are noisy at a county-wide view. Forest roads even more so.
   trailZoom: 11,
   forestRoadZoom: 12,
+  // Finger-sized buffer around a tap, in screen pixels, at every zoom.
+  trailTapPixels: 36,
 
   // Hard stop so a "save the whole state" tap cannot fill the phone.
   maxTiles: 4000,

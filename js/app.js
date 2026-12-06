@@ -13,6 +13,8 @@
   let trailLayer;
   let roadLayer;
   let headLayer;
+  let highlightCasing;
+  let highlightLayer;
   let huntLayer;
   let labelLayer;
   let stockingLayer;
@@ -61,6 +63,9 @@
   let placing = false;
   let saveController = null;
   let installEvent = null;
+  let openingTrailPopup = false;
+  let trailChoice = 0;
+  const trailChoices = [];
 
   function esc(value) {
     return String(value == null ? "" : value).replace(/[&<>"']/g, function (char) {
@@ -564,16 +569,15 @@
     return { color: "#1f6b45", weight: 3.5, opacity: 0.95 };
   }
 
-  function trailPopup(feature) {
+  function trailPopup(feature, totalMiles, segmentCount) {
     const props = feature.properties || {};
     if (props._source === "road") {
-      const length = props.seg_length ? Number(props.seg_length).toFixed(1) + " mi (this piece)" : "";
       return "<strong>" + esc(props.name || "Forest road") + "</strong>"
         + "<br>Forest road"
         + (props.id ? "<br>Number " + esc(props.id) : "")
         + (props.route_status ? "<br>" + esc(props.route_status) : "")
         + (props.oper_maint_level ? "<br>Maintenance " + esc(props.oper_maint_level) : "")
-        + (length ? "<br>" + esc(length) : "")
+        + lengthHtml(feature, totalMiles, segmentCount)
         + "<br>U.S. Forest Service";
     }
     if (props._source === "trailhead") {
@@ -592,12 +596,11 @@
       if (props.bicycle_managed) uses.push("Bike");
       if (props.pack_saddle_managed) uses.push("Horse");
       if (props.motorcycle_managed) uses.push("Motorcycle");
-      const miles = props.gis_miles ? Number(props.gis_miles).toFixed(1) + " mi" : "";
       return "<strong>" + esc(props.trail_name || "Forest trail") + "</strong>"
         + "<br>" + esc(props.trail_type || "Trail")
         + (props.trail_no ? " " + esc(props.trail_no) : "")
         + (uses.length ? "<br>" + esc(uses.join(", ")) : "")
-        + (miles ? "<br>" + esc(miles) : "")
+        + lengthHtml(feature, totalMiles, segmentCount)
         + "<br>National Forest System trail";
     }
     const bits = [];
@@ -607,12 +610,32 @@
     if (props.BikeDifficulty) bits.push("Bike: " + props.BikeDifficulty);
     if (props.HorseAllowed === "Yes") bits.push("Horses allowed");
     if (props.MotorizedAllowed === "Yes") bits.push("Motorized allowed");
-    const piece = milesText(props.Shape__Length);
     return "<strong>" + esc(props.PrimaryName || "Trail") + "</strong>"
       + "<br>" + esc(props.Class || "Trail")
       + (bits.length ? "<br>" + esc(bits.join(" · ")) : "")
-      + (piece ? "<br>" + esc(piece) + " (this piece)" : "")
+      + lengthHtml(feature, totalMiles, segmentCount)
       + (props.OwnerSteward ? "<br>" + esc(props.OwnerSteward) : "");
+  }
+
+  function formatMiles(miles) {
+    if (!miles || miles < 0.1) return "Under 0.1 mi";
+    return miles.toFixed(1) + " mi";
+  }
+
+  function lengthHtml(feature, total, count) {
+    if (total) {
+      const label = count > 1 ? " for this whole trail" : "";
+      return "<br>" + esc(formatMiles(total) + label);
+    }
+    const props = feature.properties || {};
+    if (props._source === "road" && props.seg_length) {
+      return "<br>" + esc(Number(props.seg_length).toFixed(1) + " mi (this piece)");
+    }
+    if (props._source === "usfs" && props.gis_miles) {
+      return "<br>" + esc(Number(props.gis_miles).toFixed(1) + " mi");
+    }
+    const piece = milesText(props.Shape__Length);
+    return piece ? "<br>" + esc(piece + " (this piece)") : "";
   }
 
   function drawTrails(features) {
@@ -629,6 +652,7 @@
       trailFeatures = [];
       refreshTrails.stamp = null;
       drawTrails([]);
+      clearHighlight();
       return;
     }
     const bounds = map.getBounds();
@@ -776,13 +800,249 @@
     if (radio) radio.checked = true;
   }
 
+  function pointSegmentDistance(point, start, end) {
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const lengthSquared = dx * dx + dy * dy;
+    if (!lengthSquared) return Math.hypot(point.x - start.x, point.y - start.y);
+    let t = ((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared;
+    t = Math.max(0, Math.min(1, t));
+    return Math.hypot(point.x - (start.x + t * dx), point.y - (start.y + t * dy));
+  }
+
+  function closestTrailPixels(latlng, feature) {
+    const geometry = feature.geometry;
+    if (!geometry) return Infinity;
+    const lines = geometry.type === "LineString"
+      ? [geometry.coordinates]
+      : geometry.type === "MultiLineString"
+        ? geometry.coordinates
+        : [];
+    const point = map.latLngToLayerPoint(latlng);
+    let best = Infinity;
+    lines.forEach(function (line) {
+      for (let i = 1; i < line.length; i += 1) {
+        const start = map.latLngToLayerPoint([line[i - 1][1], line[i - 1][0]]);
+        const end = map.latLngToLayerPoint([line[i][1], line[i][0]]);
+        best = Math.min(best, pointSegmentDistance(point, start, end));
+      }
+    });
+    return best;
+  }
+
+  function trailKey(feature) {
+    const props = feature.properties || {};
+    if (props._source === "road" && (props.id || props.name)) return "road:" + (props.id || props.name);
+    if (props._source === "usfs" && (props.trail_no || props.trail_name)) {
+      return "usfs:" + (props.trail_no || "") + ":" + ArcGIS.normTrailName(props.trail_name);
+    }
+    const name = ArcGIS.normTrailName(props.PrimaryName);
+    if (name) return "ugrc:" + name;
+    if (!props._hitKey) props._hitKey = "piece-" + (props.OBJECTID || props.objectid || props.Shape__Length || "x");
+    return props._hitKey;
+  }
+
+  function trailLabel(feature) {
+    const props = feature.properties || {};
+    if (props._source === "road") return "Forest road " + (props.name || props.id || "");
+    if (props._source === "usfs") return props.trail_name || props.trail_no || "Forest trail";
+    return props.PrimaryName || "Trail";
+  }
+
+  function loadedSegments(key) {
+    const found = [];
+    function take(list) {
+      (list || []).forEach(function (feature) {
+        if (trailKey(feature) === key) found.push(feature);
+      });
+    }
+    if (layersOn.trails) take(trailFeatures);
+    if (layersOn.forestRoads) take(roadFeatures);
+    return found;
+  }
+
+  function haversineMeters(start, end) {
+    const radius = 6371000;
+    const lat1 = start[1] * Math.PI / 180;
+    const lat2 = end[1] * Math.PI / 180;
+    const dLat = lat2 - lat1;
+    const dLng = (end[0] - start[0]) * Math.PI / 180;
+    const h = Math.sin(dLat / 2) * Math.sin(dLat / 2)
+      + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) * Math.sin(dLng / 2);
+    return 2 * radius * Math.asin(Math.min(1, Math.sqrt(h)));
+  }
+
+  function featureMiles(feature) {
+    const geometry = feature.geometry;
+    if (!geometry) return 0;
+    const lines = geometry.type === "LineString"
+      ? [geometry.coordinates]
+      : geometry.type === "MultiLineString"
+        ? geometry.coordinates
+        : [];
+    let meters = 0;
+    lines.forEach(function (line) {
+      for (let i = 1; i < line.length; i += 1) meters += haversineMeters(line[i - 1], line[i]);
+    });
+    return meters / 1609.344;
+  }
+
+  function totalFeatureMiles(features) {
+    let miles = 0;
+    features.forEach(function (feature) { miles += featureMiles(feature); });
+    return miles;
+  }
+
+  function trailsNear(latlng) {
+    const hits = [];
+    function consider(feature) {
+      const distance = closestTrailPixels(latlng, feature);
+      if (distance <= UTAH.trailTapPixels) hits.push({ feature: feature, distance: distance });
+    }
+    if (layersOn.trails && map.getZoom() >= UTAH.trailZoom) trailFeatures.forEach(consider);
+    if (layersOn.forestRoads && map.getZoom() >= UTAH.forestRoadZoom) roadFeatures.forEach(consider);
+    hits.sort(function (a, b) { return a.distance - b.distance; });
+    const groups = [];
+    const seen = {};
+    hits.forEach(function (hit) {
+      const key = trailKey(hit.feature);
+      if (seen[key] == null) {
+        seen[key] = groups.length;
+        groups.push({
+          key: key,
+          feature: hit.feature,
+          distance: hit.distance,
+          label: trailLabel(hit.feature),
+        });
+      }
+    });
+    return groups;
+  }
+
+  function showHighlight(features) {
+    highlightCasing.clearLayers();
+    highlightLayer.clearLayers();
+    if (!features || !features.length) return;
+    const collection = { type: "FeatureCollection", features: features };
+    highlightCasing.addData(collection);
+    highlightLayer.addData(collection);
+  }
+
+  function clearHighlight() {
+    trailChoice += 1;
+    showHighlight([]);
+  }
+
+  function popupOptions() {
+    return {
+      maxWidth: 300,
+      autoPanPaddingTopLeft: L.point(48, 108),
+      autoPanPaddingBottomRight: L.point(16, 110),
+    };
+  }
+
+  function openTrailPopup(latlng, html) {
+    openingTrailPopup = true;
+    L.popup(popupOptions()).setLatLng(latlng).setContent(html).openOn(map);
+    openingTrailPopup = false;
+  }
+
+  async function wholeTrail(group) {
+    const props = group.feature.properties || {};
+    const zoom = Math.max(map.getZoom(), 14);
+    try {
+      if (props._source === "road" && props.id) {
+        const features = await ArcGIS.linesWhere(
+          UTAH.services.usfsRoads,
+          "id=" + ArcGIS.sqlString(props.id),
+          "name,id,route_status,oper_maint_level,seg_length",
+          zoom
+        );
+        features.forEach(function (feature) { feature.properties._source = "road"; });
+        return features;
+      }
+      if (props._source === "usfs" && (props.trail_no || props.trail_name)) {
+        const where = props.trail_no
+          ? "trail_no=" + ArcGIS.sqlString(props.trail_no)
+          : "trail_name=" + ArcGIS.sqlString(props.trail_name);
+        const features = await ArcGIS.linesWhere(
+          UTAH.services.usfsTrails,
+          where,
+          "trail_name,trail_no,trail_type,gis_miles,hiker_pedestrian_managed,bicycle_managed,pack_saddle_managed,motorcycle_managed",
+          zoom
+        );
+        features.forEach(function (feature) { feature.properties._source = "usfs"; });
+        return features;
+      }
+      if (props.PrimaryName) {
+        const features = await ArcGIS.linesWhere(
+          UTAH.services.trails,
+          "PrimaryName=" + ArcGIS.sqlString(props.PrimaryName),
+          "PrimaryName,DesignatedUses,Class,CartoCode,HorseAllowed,MotorizedAllowed,HikeDifficulty,BikeDifficulty,OwnerSteward,Shape__Length",
+          zoom
+        );
+        features.forEach(function (feature) { feature.properties._source = "ugrc"; });
+        return features;
+      }
+    } catch (error) {
+      return null;
+    }
+    return null;
+  }
+
+  async function chooseTrail(group, latlng) {
+    const token = trailChoice = trailChoice + 1;
+    const local = loadedSegments(group.key);
+    let features = local.length ? local : [group.feature];
+    showHighlight(features);
+    openTrailPopup(latlng, trailPopup(group.feature, totalFeatureMiles(features), features.length));
+    if (!navigator.onLine) return;
+    const full = await wholeTrail(group);
+    if (token !== trailChoice || !full || full.length <= features.length) return;
+    features = full;
+    showHighlight(features);
+    openTrailPopup(latlng, trailPopup(group.feature, totalFeatureMiles(features), features.length));
+  }
+
+  function previewTrail(group) {
+    trailChoice += 1;
+    const local = loadedSegments(group.key);
+    showHighlight(local.length ? local : [group.feature]);
+  }
+
+  function pickListHtml(groups, title) {
+    trailChoices.length = 0;
+    groups.forEach(function (group) { trailChoices.push(group); });
+    const buttons = groups.map(function (group, index) {
+      return "<button type=\"button\" class=\"trail-pick\" data-pick=\"" + index + "\">"
+        + esc(group.label) + "</button>";
+    }).join("");
+    return "<strong>" + esc(title) + "</strong><div class=\"trail-picks\">" + buttons + "</div>";
+  }
+
   function onMapClick(event) {
     if (placing) return;
+    const groups = trailsNear(event.latlng);
+    if (groups.length === 1) {
+      chooseTrail(groups[0], event.latlng);
+      return;
+    }
+    if (groups.length > 1) {
+      trailChoice += 1;
+      const shown = groups.slice(0, 6);
+      const title = groups.length > shown.length
+        ? shown.length + " closest of " + groups.length + " trails"
+        : groups.length + " trails here";
+      showHighlight([]);
+      openTrailPopup(event.latlng, pickListHtml(shown, title));
+      return;
+    }
+    clearHighlight();
     const land = layersOn.land ? ArcGIS.smallestHit(landFeatures, event.latlng) : null;
     const hunt = layersOn.hunts ? ArcGIS.smallestHit(huntFeatures, event.latlng) : null;
     const parcel = layersOn.parcels ? ArcGIS.smallestHit(parcelFeatures, event.latlng) : null;
     if (!land && !hunt && !parcel) return;
-    L.popup({ maxWidth: 280 }).setLatLng(event.latlng).setContent(placeHtml(land, hunt, parcel)).openOn(map);
+    L.popup(popupOptions()).setLatLng(event.latlng).setContent(placeHtml(land, hunt, parcel)).openOn(map);
   }
 
   function placeHtml(land, hunt, parcel) {
@@ -1350,6 +1610,29 @@
 
     map.on("click", onMapClick);
     map.on("popupopen", function (event) {
+      const root = event.popup.getElement();
+      if (!root) return;
+      const buttons = root.querySelectorAll(".trail-pick");
+      for (let i = 0; i < buttons.length; i += 1) {
+        (function (button) {
+          const index = Number(button.getAttribute("data-pick"));
+          const group = trailChoices[index];
+          if (!group) return;
+          button.addEventListener("mouseenter", function () { previewTrail(group); });
+          button.addEventListener("focus", function () { previewTrail(group); });
+          button.addEventListener("touchstart", function () { previewTrail(group); }, { passive: true });
+          button.addEventListener("click", function (clickEvent) {
+            L.DomEvent.stop(clickEvent);
+            chooseTrail(group, event.popup.getLatLng());
+          });
+        })(buttons[i]);
+      }
+    });
+    map.on("popupclose", function () {
+      if (openingTrailPopup) return;
+      clearHighlight();
+    });
+    map.on("popupopen", function (event) {
       const button = event.popup.getElement() && event.popup.getElement().querySelector(".wp-edit");
       if (!button) return;
       button.addEventListener("click", function () {
@@ -1428,12 +1711,14 @@
     map.createPane("roads");
     map.createPane("trails");
     map.createPane("hunts");
+    map.createPane("highlight");
     map.getPane("land").style.zIndex = 410;
     map.getPane("parcels").style.zIndex = 420;
     map.getPane("streams").style.zIndex = 430;
     map.getPane("roads").style.zIndex = 440;
     map.getPane("trails").style.zIndex = 450;
     map.getPane("hunts").style.zIndex = 460;
+    map.getPane("highlight").style.zIndex = 670;
 
     const canvas = L.canvas({ padding: 0.4 });
     landLayer = L.geoJSON(null, {
@@ -1456,16 +1741,11 @@
     }).addTo(map);
     roadLayer = L.geoJSON(null, {
       pane: "roads",
+      interactive: false,
       style: function (feature) { return trailStyle(feature); },
-      onEachFeature: function (feature, layer) {
-        layer.bindPopup(trailPopup(feature), {
-          maxWidth: 280,
-          autoPanPaddingTopLeft: L.point(16, 64),
-          autoPanPaddingBottomRight: L.point(16, 96),
-        });
-      },
     }).addTo(map);
     // A light line under the trail keeps it visible on both topo and satellite.
+    // Taps are handled from the map click with a wide pixel buffer, not by these thin strokes.
     trailCasing = L.geoJSON(null, {
       pane: "trails",
       interactive: false,
@@ -1473,14 +1753,8 @@
     }).addTo(map);
     trailLayer = L.geoJSON(null, {
       pane: "trails",
+      interactive: false,
       style: function (feature) { return trailStyle(feature); },
-      onEachFeature: function (feature, layer) {
-        layer.bindPopup(trailPopup(feature), {
-          maxWidth: 280,
-          autoPanPaddingTopLeft: L.point(16, 64),
-          autoPanPaddingBottomRight: L.point(16, 96),
-        });
-      },
     }).addTo(map);
     headLayer = L.geoJSON(null, {
       pointToLayer: function (feature, latlng) {
@@ -1499,6 +1773,16 @@
           autoPanPaddingBottomRight: L.point(16, 96),
         });
       },
+    }).addTo(map);
+    highlightCasing = L.geoJSON(null, {
+      pane: "highlight",
+      interactive: false,
+      style: { color: "#111111", weight: 16, opacity: 0.95, lineCap: "round", lineJoin: "round" },
+    }).addTo(map);
+    highlightLayer = L.geoJSON(null, {
+      pane: "highlight",
+      interactive: false,
+      style: { color: "#ffe500", weight: 8, opacity: 1, lineCap: "round", lineJoin: "round" },
     }).addTo(map);
     huntLayer = L.geoJSON(null, {
       pane: "hunts",
@@ -1526,6 +1810,7 @@
     // Lets a browser check confirm the layers. Safe to ignore.
     window.utahApp = {
       map: map,
+      trailsNear: trailsNear,
       counts: function () {
         return {
           land: landFeatures.length,
@@ -1536,6 +1821,7 @@
           trails: trailFeatures.length,
           trailheads: headLayer.getLayers().length,
           forestRoads: roadFeatures.length,
+          highlight: highlightLayer.getLayers().length,
           stocking: stockingMarkers.size,
           waypoints: Waypoints.list().length,
         };

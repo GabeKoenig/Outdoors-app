@@ -402,6 +402,24 @@ window.ArcGIS = (function () {
     return { features: features, incomplete: result.incomplete };
   }
 
+  function sqlString(value) {
+    return "'" + String(value == null ? "" : value).replace(/'/g, "''") + "'";
+  }
+
+  // Every piece of one named trail or road, not only the bit in the current view.
+  async function linesWhere(endpoint, where, outFields, zoom, signal) {
+    const result = await queryPages(endpoint, {
+      f: "json",
+      where: where,
+      outFields: outFields,
+      returnGeometry: true,
+      outSR: 4326,
+      geometryPrecision: 5,
+      maxAllowableOffset: simplifyForZoom(zoom),
+    }, signal, 8);
+    return toFeatures(result.features);
+  }
+
   function normTrailName(value) {
     return String(value || "").toUpperCase().replace(/[^A-Z0-9]+/g, " ").replace(/\s+/g, " ").trim();
   }
@@ -445,6 +463,9 @@ window.ArcGIS = (function () {
     forestRoads: forestRoads,
     trailheads: trailheads,
     combineTrails: combineTrails,
+    linesWhere: linesWhere,
+    sqlString: sqlString,
+    normTrailName: normTrailName,
     smallestHit: smallestHit,
     envelope: envelope,
     simplifyForZoom: simplifyForZoom,

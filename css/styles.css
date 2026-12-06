@@ -189,6 +189,31 @@ textarea:focus-visible {
   font-weight: 700;
 }
 
+.trail-picks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.trail-pick {
+  min-height: 48px;
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 2px solid #143d2c;
+  background: #fff;
+  color: #1c1915;
+  font: inherit;
+  font-weight: 700;
+  text-align: left;
+}
+
+.trail-pick:hover,
+.trail-pick:focus {
+  background: #ffe500;
+}
+
 .panel[hidden],
 .panel-page[hidden] {
   display: none !important;

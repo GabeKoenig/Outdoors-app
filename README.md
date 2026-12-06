@@ -24,7 +24,7 @@ Do not double-click `index.html` on your computer. The map has to be opened from
 ## The buttons
 
 - **Locate** turns on GPS and shows a blue dot. The header shows the accuracy, like `GPS ± 12 m`. Drag the map and the dot stays put. Tap **Recenter** to jump back to it. Tap **GPS on** to turn it off.
-- **Layers** switches Topo and Satellite, turns layers on and off, and shows the color key.
+- **Layers** switches Topo and Satellite, turns layers on and off, and shows the color key. Trails, trailheads, and forest roads appear once you zoom in. Tap a trail for its name, what it is for, and how long that piece is.
 - **Pin** saves a waypoint at the crosshair in the middle of the map. Drag the map until the crosshair is on the spot, then give it a name, a type, and an optional note. Edit or delete it from the list. Waypoints stay on this phone only.
 - **Offline** downloads the area on the screen so you can use it with no cell service.
 - **Fish** is the stocking list. Search by water, county, or species. **Show on map** jumps to waters that have a dot.
@@ -37,13 +37,16 @@ Tap the map to see who manages that ground and which hunt unit you are in. Tap a
 2. Tap **Offline**.
 3. Set the zoom range. `12` to `14` is a useful start. Higher numbers are closer to the ground and much bigger downloads.
 4. Leave Topo checked. Add Satellite if you want both.
-5. Leave land and streams checked. Check property lines only when you are already zoomed in on a small spot.
-6. Read the size estimate, then tap **Save this area**. Leave the screen on until it finishes.
-7. Tap **Keep saved maps on this phone** and accept the prompt if the browser shows one.
+5. Leave land, streams, and trails checked. Check property lines only when you are already zoomed in on a small spot.
+6. Read the estimate. It shows the number of map tiles and the size in MB before anything downloads.
+7. Tap **Save this area**. A progress line shows how many pictures are done and how many megabytes are stored. Leave the screen on until it finishes.
+8. Tap **Keep saved maps on this phone** and accept the prompt if the browser shows one.
 
-After that, the topo (and satellite, if you saved it), land colors, streams, GPS, and waypoints for that box work with no signal. Hunt units, gauges, and the fish list also work offline after the app has loaded them once on Wi-Fi.
+The saved-areas list shows the name, the date, the tile count, and the size. **Delete** removes one. If a download stops or some pictures fail, the area stays in the list as incomplete and **Retry** continues it. You do not start over.
 
-There is a limit of 4,000 map pictures per save. If the estimate is over that, zoom in or shorten the zoom range.
+After that, the topo (and satellite, if you saved it), land colors, streams, trails, trailheads, forest roads, GPS, and waypoints for that box work with no signal. Hunt units, gauges, and the fish list also work offline after the app has loaded them once on Wi-Fi.
+
+There is a limit of 4,000 map tiles per save. If the estimate is over that, zoom in or shorten the zoom range. The panel also shows total storage used on this phone.
 
 ## What a phone will and will not keep
 
@@ -68,6 +71,8 @@ Everything is a free public source. Nothing asks for a credit card or an API key
 | Property lines | [UGRC statewide parcels](https://services1.arcgis.com/99lidPhWCzftIe9K/arcgis/rest/services/UtahStatewideParcels/FeatureServer) | Works, but only when you are zoomed in (about the level of a neighborhood). The lines are boundaries. The tap may say Private, State, or Federal. Owner names and addresses are not requested and are not shown. |
 | Hunt units | [Utah DWR wildlife management units](https://services.arcgis.com/ZzrwjTRez6FJiOq4/arcgis/rest/services/WMUs/FeatureServer) | Works. These are the deer unit boundaries (Nebo, Wasatch Mtns, and so on). A tap shows the unit name and number. The lines are simplified by roughly a couple hundred yards so the phone can draw them. The DWR proclamation is the legal description. |
 | Streams | [UGRC / NHD streams](https://services1.arcgis.com/99lidPhWCzftIe9K/arcgis/rest/services/UtahStreamsNHD/FeatureServer) and the major-streams layer | Works. Big rivers show first. Smaller creeks show when you zoom in. |
+| Trails and trailheads | [UGRC Trails and Pathways](https://services1.arcgis.com/99lidPhWCzftIe9K/arcgis/rest/services/TrailsAndPathways/FeatureServer) and [Utah trailheads](https://services1.arcgis.com/99lidPhWCzftIe9K/arcgis/rest/services/UtahTrailheads/FeatureServer) | Works when you zoom in. A tap shows the name, the use (hike, bike, horse, motorized), and the length of that piece. The statewide layer is not finished, so some trails are missing. Sidewalks are hidden. |
+| National Forest trails and roads | [USFS National Forest System trails](https://apps.fs.usda.gov/arcx/rest/services/EDW/EDW_TrailNFSPublish_01/MapServer) and [forest roads](https://apps.fs.usda.gov/arcx/rest/services/EDW/EDW_RoadBasic_01/MapServer) | Works. A forest trail is added when the statewide layer does not already have that name. Forest roads are the thin dashed lines and show the road number. |
 | Streamflow | [USGS Water Services](https://waterservices.usgs.gov/nwis/iv/) | Works in the browser. A tap shows cubic feet per second, the time of the reading, and a link to the USGS page. Readings are delayed a little and some gauges go quiet in winter. |
 | Fish stocking | [Utah DWR stocking report](https://dwrapps.utah.gov/fishstocking/) | The report itself has no coordinates, and the browser is not allowed to read that site directly (it does not send the permission header a web page needs). A weekly GitHub Action downloads it and saves `data/fish-stocking.json`. Dots are added when the water name matches a DWR water body, or a named stream in the same county. If it cannot be matched, it stays in the list only. A stream dot is approximate. |
 
@@ -95,7 +100,7 @@ You do not need to install a build tool. The website is the files themselves.
 - `js/arcgis.js` asks the public map services for shapes.
 - `js/app.js` draws the map and handles taps, GPS, and the panels.
 - `js/waypoints.js` stores pins in this browser.
-- `js/offline.js` downloads an area and keeps the list of saved areas.
+- `js/offline.js` downloads an area, keeps the saved-areas list, and lets a failed download resume.
 - `js/stocking.js` reads the stocking snapshot.
 - `sw.js` is the service worker. It is what lets the page open with no signal.
 - `data/fish-stocking.json` is the stocking snapshot.

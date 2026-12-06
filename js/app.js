@@ -9,6 +9,10 @@
   let landLayer;
   let parcelLayer;
   let streamLayer;
+  let trailCasing;
+  let trailLayer;
+  let roadLayer;
+  let headLayer;
   let huntLayer;
   let labelLayer;
   let stockingLayer;
@@ -21,6 +25,9 @@
   let landFeatures = [];
   let parcelFeatures = [];
   let streamFeatures = [];
+  let trailFeatures = [];
+  let roadFeatures = [];
+  let headFeatures = [];
   let huntFeatures = [];
   let gaugeList = [];
   let stockingMarkers = new Map();
@@ -30,6 +37,9 @@
     parcels: true,
     hunts: true,
     streams: true,
+    trails: true,
+    trailheads: true,
+    forestRoads: true,
     gauges: true,
     stocking: true,
     waypoints: true,
@@ -173,6 +183,11 @@
     });
     add("#c2410c", "Hunt unit boundary", "line");
     add("#1a6fb5", "Stream or river", "line");
+    add("#7c3f12", "Hiking trail", "line");
+    add("#1f6b45", "Hike and bike trail", "line");
+    add("#c2410c", "Motorized trail", "line");
+    add("#4b5563", "Forest road", "line");
+    add("#7c3f12", "Trailhead", "dot");
     add("#7ec8e3", "Streamflow gauge", "dot");
     add("#0f766e", "Fish stocking", "dot");
     add("#2b2722", "Property line", "line");
@@ -316,7 +331,11 @@
   }
 
   function updateHint() {
-    if (layersOn.parcels && map.getZoom() < UTAH.parcelZoom) {
+    if (layersOn.trails && map.getZoom() < UTAH.trailZoom) {
+      setHint("Zoom in to see trails.");
+      return;
+    }
+    if (layersOn.parcels && map.getZoom() >= 15 && map.getZoom() < UTAH.parcelZoom) {
       setHint("Zoom in to see property lines.");
       return;
     }
@@ -518,10 +537,223 @@
       + "<br><button type=\"button\" class=\"wp-edit\" data-id=\"" + esc(waypoint.id) + "\">Edit</button>";
   }
 
+  function milesText(meters) {
+    const number = Number(meters);
+    if (!number || number < 1) return "";
+    const miles = number / 1609.344;
+    if (miles < 0.1) return "Under 0.1 mi";
+    return miles.toFixed(1) + " mi";
+  }
+
+  function trailStyle(feature) {
+    const props = feature.properties || {};
+    if (props._source === "road") {
+      return { color: "#4b5563", weight: 2.5, opacity: 0.9, dashArray: "7 5" };
+    }
+    const motor = props.MotorizedAllowed === "Yes" || !!props.motorcycle_managed;
+    const code = props.CartoCode || "";
+    if (code.indexOf("Road-concurrent") !== -1) {
+      return { color: "#57534e", weight: 2.5, opacity: 0.85, dashArray: "5 4" };
+    }
+    if (motor) {
+      return { color: "#c2410c", weight: 3.5, opacity: 0.95, dashArray: "2 7" };
+    }
+    if (code.indexOf("Hiking Only") === 0) {
+      return { color: "#7c3f12", weight: 3.5, opacity: 0.95 };
+    }
+    return { color: "#1f6b45", weight: 3.5, opacity: 0.95 };
+  }
+
+  function trailPopup(feature) {
+    const props = feature.properties || {};
+    if (props._source === "road") {
+      const length = props.seg_length ? Number(props.seg_length).toFixed(1) + " mi (this piece)" : "";
+      return "<strong>" + esc(props.name || "Forest road") + "</strong>"
+        + "<br>Forest road"
+        + (props.id ? "<br>Number " + esc(props.id) : "")
+        + (props.route_status ? "<br>" + esc(props.route_status) : "")
+        + (props.oper_maint_level ? "<br>Maintenance " + esc(props.oper_maint_level) : "")
+        + (length ? "<br>" + esc(length) : "")
+        + "<br>U.S. Forest Service";
+    }
+    if (props._source === "trailhead") {
+      const link = props.InfoURL && String(props.InfoURL).indexOf("http") === 0
+        ? "<br><a href=\"" + esc(props.InfoURL) + "\" target=\"_blank\" rel=\"noopener\">More information</a>"
+        : "";
+      return "<strong>" + esc(props.PrimaryName || "Trailhead") + "</strong>"
+        + "<br>Trailhead"
+        + (props.Features ? "<br>" + esc(props.Features) : "")
+        + (props.PrimaryMaintenance ? "<br>Maintained by " + esc(props.PrimaryMaintenance) : "")
+        + link;
+    }
+    if (props._source === "usfs") {
+      const uses = [];
+      if (props.hiker_pedestrian_managed) uses.push("Hike");
+      if (props.bicycle_managed) uses.push("Bike");
+      if (props.pack_saddle_managed) uses.push("Horse");
+      if (props.motorcycle_managed) uses.push("Motorcycle");
+      const miles = props.gis_miles ? Number(props.gis_miles).toFixed(1) + " mi" : "";
+      return "<strong>" + esc(props.trail_name || "Forest trail") + "</strong>"
+        + "<br>" + esc(props.trail_type || "Trail")
+        + (props.trail_no ? " " + esc(props.trail_no) : "")
+        + (uses.length ? "<br>" + esc(uses.join(", ")) : "")
+        + (miles ? "<br>" + esc(miles) : "")
+        + "<br>National Forest System trail";
+    }
+    const bits = [];
+    if (props.CartoCode) bits.push(props.CartoCode);
+    else if (props.DesignatedUses) bits.push(props.DesignatedUses);
+    if (props.HikeDifficulty) bits.push("Hike: " + props.HikeDifficulty);
+    if (props.BikeDifficulty) bits.push("Bike: " + props.BikeDifficulty);
+    if (props.HorseAllowed === "Yes") bits.push("Horses allowed");
+    if (props.MotorizedAllowed === "Yes") bits.push("Motorized allowed");
+    const piece = milesText(props.Shape__Length);
+    return "<strong>" + esc(props.PrimaryName || "Trail") + "</strong>"
+      + "<br>" + esc(props.Class || "Trail")
+      + (bits.length ? "<br>" + esc(bits.join(" · ")) : "")
+      + (piece ? "<br>" + esc(piece) + " (this piece)" : "")
+      + (props.OwnerSteward ? "<br>" + esc(props.OwnerSteward) : "");
+  }
+
+  function drawTrails(features) {
+    trailCasing.clearLayers();
+    trailLayer.clearLayers();
+    if (!features.length) return;
+    const collection = { type: "FeatureCollection", features: features };
+    trailCasing.addData(collection);
+    trailLayer.addData(collection);
+  }
+
+  async function refreshTrails() {
+    if (!layersOn.trails) {
+      trailFeatures = [];
+      refreshTrails.stamp = null;
+      drawTrails([]);
+      return;
+    }
+    const bounds = map.getBounds();
+    const zoom = map.getZoom();
+    if (zoom < UTAH.trailZoom) {
+      trailFeatures = [];
+      drawTrails([]);
+      updateHint();
+      return;
+    }
+    if (navigator.onLine && sameView(refreshTrails.stamp, bounds, zoom)) return;
+    const token = refreshTrails.token = (refreshTrails.token || 0) + 1;
+    beginWork();
+    try {
+      let features;
+      if (!navigator.onLine) {
+        const saved = await Offline.vectorsCovering(bounds);
+        features = saved.trails;
+      } else {
+        const box = paddedBounds();
+        const ugrc = await ArcGIS.trails(box, zoom);
+        const usfs = await ArcGIS.usfsTrails(box, zoom);
+        if (token !== refreshTrails.token) return;
+        features = ArcGIS.combineTrails(ugrc.features, usfs.features);
+        refreshTrails.stamp = { bounds: box, zoom: zoom, incomplete: ugrc.incomplete || usfs.incomplete };
+      }
+      if (token !== refreshTrails.token) return;
+      trailFeatures = features;
+      drawTrails(features);
+      updateHint();
+    } catch (error) {
+      if (token !== refreshTrails.token) return;
+      const saved = await Offline.vectorsCovering(bounds);
+      trailFeatures = saved.trails;
+      drawTrails(trailFeatures);
+    } finally {
+      endWork();
+    }
+  }
+
+  async function refreshRoads() {
+    if (!layersOn.forestRoads) {
+      roadFeatures = [];
+      refreshRoads.stamp = null;
+      roadLayer.clearLayers();
+      return;
+    }
+    const bounds = map.getBounds();
+    const zoom = map.getZoom();
+    if (zoom < UTAH.forestRoadZoom) {
+      roadFeatures = [];
+      roadLayer.clearLayers();
+      return;
+    }
+    if (navigator.onLine && sameView(refreshRoads.stamp, bounds, zoom)) return;
+    const token = refreshRoads.token = (refreshRoads.token || 0) + 1;
+    beginWork();
+    try {
+      if (!navigator.onLine) {
+        const saved = await Offline.vectorsCovering(bounds);
+        if (token !== refreshRoads.token) return;
+        roadFeatures = saved.forestRoads;
+      } else {
+        const box = paddedBounds();
+        const result = await ArcGIS.forestRoads(box, zoom);
+        if (token !== refreshRoads.token) return;
+        roadFeatures = result.features;
+        refreshRoads.stamp = { bounds: box, zoom: zoom };
+      }
+      roadLayer.clearLayers();
+      if (roadFeatures.length) roadLayer.addData({ type: "FeatureCollection", features: roadFeatures });
+    } catch (error) {
+      if (token !== refreshRoads.token) return;
+      const saved = await Offline.vectorsCovering(bounds);
+      roadFeatures = saved.forestRoads;
+      roadLayer.clearLayers();
+      if (roadFeatures.length) roadLayer.addData({ type: "FeatureCollection", features: roadFeatures });
+    } finally {
+      endWork();
+    }
+  }
+
+  async function refreshTrailheads() {
+    if (!layersOn.trailheads || map.getZoom() < 9) {
+      headLayer.clearLayers();
+      return;
+    }
+    if (navigator.onLine && headFeatures.length && headLayer.getLayers().length) return;
+    const token = refreshTrailheads.token = (refreshTrailheads.token || 0) + 1;
+    beginWork();
+    try {
+      if (!headFeatures.length || !navigator.onLine) {
+        if (navigator.onLine) {
+          headFeatures = await ArcGIS.trailheads();
+          try { await Offline.remember("trailheads", headFeatures); } catch (error) { /* optional */ }
+        } else {
+          const remembered = await Offline.recall("trailheads");
+          if (remembered && remembered.length) headFeatures = remembered;
+          else {
+            const saved = await Offline.vectorsCovering(map.getBounds());
+            headFeatures = saved.trailheads;
+          }
+        }
+      }
+      if (token !== refreshTrailheads.token) return;
+      headLayer.clearLayers();
+      if (headFeatures.length) headLayer.addData({ type: "FeatureCollection", features: headFeatures });
+    } catch (error) {
+      if (token !== refreshTrailheads.token) return;
+      const remembered = await Offline.recall("trailheads");
+      headFeatures = remembered || [];
+      headLayer.clearLayers();
+      if (headFeatures.length) headLayer.addData({ type: "FeatureCollection", features: headFeatures });
+    } finally {
+      endWork();
+    }
+  }
+
   function refreshView() {
     refreshLand();
     refreshStreams();
     refreshParcels();
+    refreshTrails();
+    refreshRoads();
+    refreshTrailheads();
     updateHint();
     if (placing) updateWaypointCoords();
     if (!document.getElementById("panel-offline").hidden) updateOfflineEstimate();
@@ -816,16 +1048,22 @@
     const choice = offlineChoices();
     const estimate = document.getElementById("off-estimate");
     if (!choice.kinds.length) {
-      estimate.textContent = "Pick topo, satellite, or both.";
+      estimate.textContent = "Pick topo, satellite, or both before downloading.";
       return;
     }
     const plan = Offline.estimate(bounds, choice.minZ, choice.maxZ, choice.kinds);
-    let text = plan.tiles.toLocaleString() + " map pictures, roughly " + Offline.formatBytes(plan.bytes) + ".";
-    if (plan.tiles > UTAH.maxTiles) {
-      text += " That is over the " + UTAH.maxTiles.toLocaleString() + " picture limit. Zoom in or shorten the zoom range.";
-    }
-    text += " Land and streams add a smaller amount on top.";
-    estimate.textContent = text;
+    const token = updateOfflineEstimate.token = (updateOfflineEstimate.token || 0) + 1;
+    estimate.textContent = "Estimate before download: " + plan.tiles.toLocaleString()
+      + " tiles · about " + Offline.formatBytes(plan.bytes)
+      + (plan.tiles > UTAH.maxTiles ? ". That is over the " + UTAH.maxTiles.toLocaleString() + " tile limit." : ".");
+    Offline.measure(bounds, choice.minZ, choice.maxZ, choice.kinds).then(function (measured) {
+      if (token !== updateOfflineEstimate.token) return;
+      if (!document.getElementById("off-estimate")) return;
+      estimate.textContent = "Estimate before download: " + measured.tiles.toLocaleString()
+        + " tiles · " + Offline.formatBytes(measured.bytes)
+        + (measured.measured ? " (checked a few pictures)." : " (approximate).")
+        + (measured.tiles > UTAH.maxTiles ? " Over the " + UTAH.maxTiles.toLocaleString() + " tile limit." : "");
+    });
   }
 
   async function refreshStorageLine() {
@@ -835,9 +1073,9 @@
       node.textContent = "This browser does not report how much room is left.";
       return;
     }
-    node.textContent = "Using " + Offline.formatBytes(info.usage)
+    node.textContent = "Storage used: " + Offline.formatBytes(info.usage)
       + " of about " + Offline.formatBytes(info.quota)
-      + ". Phone agreed to keep data: " + (info.persisted ? "yes" : "not yet") + ".";
+      + ". This phone agreed to keep saved maps: " + (info.persisted ? "yes" : "not yet") + ".";
   }
 
   async function renderSavedAreas() {
@@ -857,11 +1095,17 @@
       const title = document.createElement("strong");
       title.textContent = area.name;
       const meta = document.createElement("span");
-      meta.textContent = "Zoom " + area.minZ + "–" + area.maxZ
-        + " · " + (area.tileCount || 0).toLocaleString() + " pictures · "
-        + Offline.formatBytes(area.bytes);
+      const when = formatDay(area.created) || "Saved";
+      const planned = area.tilePlanned ? " of " + area.tilePlanned.toLocaleString() : "";
+      meta.textContent = when + " · " + (area.tileCount || 0).toLocaleString() + planned
+        + " tiles · " + Offline.formatBytes(area.bytes);
       card.appendChild(title);
       card.appendChild(meta);
+      if (area.status === "incomplete") {
+        const state = document.createElement("small");
+        state.textContent = "Incomplete. Retry finishes the pictures that failed.";
+        card.appendChild(state);
+      }
       (area.notes || []).forEach(function (note) {
         const line = document.createElement("small");
         line.textContent = note;
@@ -890,28 +1134,42 @@
         if (!navigator.onLine) refreshView();
       });
       actions.appendChild(show);
+      if (area.status === "incomplete") {
+        const retry = document.createElement("button");
+        retry.type = "button";
+        retry.textContent = "Retry";
+        retry.addEventListener("click", function () { saveOfflineArea(area.id); });
+        actions.appendChild(retry);
+      }
       actions.appendChild(remove);
       card.appendChild(actions);
       list.appendChild(card);
     });
   }
 
-  async function saveOfflineArea() {
+  async function saveOfflineArea(resumeId) {
     const message = document.getElementById("off-message");
+    if (saveController) {
+      message.textContent = "A download is already running.";
+      return;
+    }
     const choice = offlineChoices();
-    if (!choice.kinds.length) {
+    if (!resumeId && !choice.kinds.length) {
       message.textContent = "Pick at least one base map.";
       return;
     }
-    const plan = Offline.estimate(map.getBounds(), choice.minZ, choice.maxZ, choice.kinds);
-    if (plan.tiles > UTAH.maxTiles) {
-      message.textContent = "That area is too big to download in one go.";
-      return;
+    if (!resumeId) {
+      const plan = Offline.estimate(map.getBounds(), choice.minZ, choice.maxZ, choice.kinds);
+      if (plan.tiles > UTAH.maxTiles) {
+        message.textContent = "That area is too big to download in one go.";
+        return;
+      }
     }
-    message.textContent = "";
+    message.textContent = resumeId ? "Continuing the download…" : "";
     document.getElementById("off-save").disabled = true;
     document.getElementById("off-cancel").hidden = false;
     document.getElementById("off-progress").hidden = false;
+    document.getElementById("off-bar").style.width = "0%";
     saveController = new AbortController();
     let wakeLock = null;
     try {
@@ -926,6 +1184,7 @@
       || ("Saved map " + new Date().toLocaleDateString());
     try {
       const record = await Offline.saveArea({
+        id: resumeId || null,
         name: name,
         bounds: map.getBounds(),
         minZ: choice.minZ,
@@ -935,6 +1194,7 @@
           land: document.getElementById("off-land").checked,
           streams: document.getElementById("off-streams").checked,
           parcels: document.getElementById("off-parcels").checked,
+          trails: document.getElementById("off-trails").checked,
         },
         signal: saveController.signal,
       }, function (progress) {
@@ -943,10 +1203,13 @@
         document.getElementById("off-progress-text").textContent = progress.message;
       });
       document.getElementById("off-bar").style.width = "100%";
-      const extra = (record.notes || []).join(" ");
-      message.textContent = "Saved “" + record.name + "”. " + extra;
+      if (record.status === "incomplete") {
+        message.textContent = "“" + record.name + "” is only partly saved. Tap Retry on that area.";
+      } else {
+        message.textContent = "Saved “" + record.name + "”.";
+      }
     } catch (error) {
-      message.textContent = error.message || "The save did not finish.";
+      message.textContent = error.message || "The save did not finish. Tap Retry on the area if it is in the list.";
     } finally {
       document.getElementById("off-save").disabled = false;
       document.getElementById("off-cancel").hidden = true;
@@ -1037,6 +1300,9 @@
       ["layer-parcels", "parcels", refreshParcels],
       ["layer-hunts", "hunts", refreshHunts],
       ["layer-streams", "streams", refreshStreams],
+      ["layer-trails", "trails", refreshTrails],
+      ["layer-trailheads", "trailheads", refreshTrailheads],
+      ["layer-roads", "forestRoads", refreshRoads],
       ["layer-gauges", "gauges", refreshGauges],
       ["layer-stocking", "stocking", refreshStocking],
       ["layer-waypoints", "waypoints", drawWaypoints],
@@ -1110,6 +1376,8 @@
       landStamp = null;
       streamStamp = null;
       parcelStamp = null;
+      refreshTrails.stamp = null;
+      refreshRoads.stamp = null;
       refreshView();
       refreshHunts();
       refreshGauges();
@@ -1120,6 +1388,8 @@
       landStamp = null;
       streamStamp = null;
       parcelStamp = null;
+      refreshTrails.stamp = null;
+      refreshRoads.stamp = null;
       refreshView();
     });
     window.addEventListener("beforeinstallprompt", function (event) {
@@ -1145,7 +1415,7 @@
     const baseOptions = {
       maxZoom: 18,
       maxNativeZoom: 16,
-      attribution: "USGS, UGRC, SITLA, Utah DWR",
+      attribution: "USGS, UGRC, SITLA, USFS, Utah DWR",
       crossOrigin: true,
     };
     topoLayer = L.tileLayer(UTAH.services.topo, baseOptions);
@@ -1155,11 +1425,15 @@
     map.createPane("land");
     map.createPane("parcels");
     map.createPane("streams");
+    map.createPane("roads");
+    map.createPane("trails");
     map.createPane("hunts");
     map.getPane("land").style.zIndex = 410;
     map.getPane("parcels").style.zIndex = 420;
     map.getPane("streams").style.zIndex = 430;
-    map.getPane("hunts").style.zIndex = 440;
+    map.getPane("roads").style.zIndex = 440;
+    map.getPane("trails").style.zIndex = 450;
+    map.getPane("hunts").style.zIndex = 460;
 
     const canvas = L.canvas({ padding: 0.4 });
     landLayer = L.geoJSON(null, {
@@ -1179,6 +1453,52 @@
       renderer: canvas,
       interactive: false,
       style: { color: "#1a6fb5", weight: 2, opacity: 0.9 },
+    }).addTo(map);
+    roadLayer = L.geoJSON(null, {
+      pane: "roads",
+      style: function (feature) { return trailStyle(feature); },
+      onEachFeature: function (feature, layer) {
+        layer.bindPopup(trailPopup(feature), {
+          maxWidth: 280,
+          autoPanPaddingTopLeft: L.point(16, 64),
+          autoPanPaddingBottomRight: L.point(16, 96),
+        });
+      },
+    }).addTo(map);
+    // A light line under the trail keeps it visible on both topo and satellite.
+    trailCasing = L.geoJSON(null, {
+      pane: "trails",
+      interactive: false,
+      style: { color: "#fffaf0", weight: 7, opacity: 0.9 },
+    }).addTo(map);
+    trailLayer = L.geoJSON(null, {
+      pane: "trails",
+      style: function (feature) { return trailStyle(feature); },
+      onEachFeature: function (feature, layer) {
+        layer.bindPopup(trailPopup(feature), {
+          maxWidth: 280,
+          autoPanPaddingTopLeft: L.point(16, 64),
+          autoPanPaddingBottomRight: L.point(16, 96),
+        });
+      },
+    }).addTo(map);
+    headLayer = L.geoJSON(null, {
+      pointToLayer: function (feature, latlng) {
+        return L.circleMarker(latlng, {
+          radius: 6,
+          color: "#fffaf0",
+          weight: 2,
+          fillColor: "#7c3f12",
+          fillOpacity: 1,
+        });
+      },
+      onEachFeature: function (feature, layer) {
+        layer.bindPopup(trailPopup(feature), {
+          maxWidth: 280,
+          autoPanPaddingTopLeft: L.point(16, 64),
+          autoPanPaddingBottomRight: L.point(16, 96),
+        });
+      },
     }).addTo(map);
     huntLayer = L.geoJSON(null, {
       pane: "hunts",
@@ -1213,6 +1533,9 @@
           hunts: huntFeatures.length,
           gauges: gaugeList.length,
           parcels: parcelFeatures.length,
+          trails: trailFeatures.length,
+          trailheads: headLayer.getLayers().length,
+          forestRoads: roadFeatures.length,
           stocking: stockingMarkers.size,
           waypoints: Waypoints.list().length,
         };

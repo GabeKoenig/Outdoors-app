@@ -1,0 +1,70 @@
+# The fish stocking page does not allow this website to read it directly.
+# This job downloads the report once a week, saves data/fish-stocking.json,
+# and publishes the site again so the new file is on GitHub Pages.
+#
+# It also runs when you press "Run workflow" on the Actions tab.
+
+name: Update fish stocking
+
+on:
+  schedule:
+    - cron: "0 15 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download the stocking report
+        run: python3 scripts/update_fish_stocking.py
+
+      - name: Save the snapshot in the repository
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/fish-stocking.json
+          if git diff --cached --quiet; then
+            echo "The stocking file did not change."
+          else
+            git commit -m "Update Utah DWR fish stocking snapshot"
+            git push
+          fi
+
+      - name: Copy the website files
+        run: |
+          mkdir -p _site
+          rsync -a \
+            --exclude '.git' \
+            --exclude '.github' \
+            --exclude 'scripts' \
+            --exclude '_site' \
+            ./ _site/
+
+      - name: Upload the site
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Publish to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

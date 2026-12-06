@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#143d2c">
+  <meta name="description" content="Personal Utah hunt and fish map. Works offline after you save an area.">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Utah Outdoors">
+  <title>Utah Outdoors</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <strong>Utah Outdoors</strong>
+      <span>Hunt and fish map</span>
+    </div>
+    <div id="status" class="status">Starting…</div>
+  </header>
+  <div id="loading-bar" aria-hidden="true"></div>
+  <main>
+    <div id="map" role="application" aria-label="Utah map"></div>
+    <p id="hint" class="hint" hidden></p>
+    <div class="toolbar" role="toolbar" aria-label="Map tools">
+      <button type="button" id="btn-locate">Locate</button>
+      <button type="button" id="btn-layers" data-panel="layers">Layers</button>
+      <button type="button" id="btn-waypoints" data-panel="waypoints">Pin</button>
+      <button type="button" id="btn-offline" data-panel="offline">Offline</button>
+      <button type="button" id="btn-fish" data-panel="fish">Fish</button>
+    </div>
+  </main>
+
+  <section id="panel" class="panel" hidden>
+    <div class="panel-bar">
+      <h2 id="panel-title">Layers</h2>
+      <button type="button" id="panel-close">Close</button>
+    </div>
+
+    <div id="panel-layers" class="panel-page">
+      <fieldset>
+        <legend>Base map</legend>
+        <label class="choice"><input type="radio" name="base" value="topo" checked> Topo</label>
+        <label class="choice"><input type="radio" name="base" value="imagery"> Satellite</label>
+      </fieldset>
+      <fieldset>
+        <legend>Layers</legend>
+        <label class="choice"><input type="checkbox" id="layer-land" checked> Land ownership</label>
+        <label class="choice"><input type="checkbox" id="layer-parcels" checked> Property lines (when zoomed in)</label>
+        <label class="choice"><input type="checkbox" id="layer-hunts" checked> Hunt units</label>
+        <label class="choice"><input type="checkbox" id="layer-streams" checked> Streams and rivers</label>
+        <label class="choice"><input type="checkbox" id="layer-gauges" checked> Streamflow gauges</label>
+        <label class="choice"><input type="checkbox" id="layer-stocking" checked> Fish stocking</label>
+        <label class="choice"><input type="checkbox" id="layer-waypoints" checked> Waypoints</label>
+      </fieldset>
+      <h3>Legend</h3>
+      <ul id="legend" class="legend"></ul>
+      <p class="fine-print">
+        Not a survey and not the hunting proclamation. Lines can be wrong.
+        Private land needs permission. Seasons and legal unit descriptions
+        come from Utah DWR, not this map.
+      </p>
+      <p class="fine-print">
+        Maps: USGS National Map. Land: Utah Trust Lands / UGRC.
+        Hunt units: Utah DWR. Flows: USGS. Fish stocking: Utah DWR snapshot.
+      </p>
+    </div>
+
+    <div id="panel-waypoints" class="panel-page" hidden>
+      <p class="help">Drag the map until the crosshair sits on the spot, then save. Pins stay on this phone only.</p>
+      <label class="field">Name
+        <input id="wp-name" type="text" maxlength="80" placeholder="Trailhead, camp, honey hole…" autocomplete="off">
+      </label>
+      <label class="field">Type
+        <select id="wp-type"></select>
+      </label>
+      <label class="field">Note
+        <textarea id="wp-note" maxlength="500" placeholder="Optional"></textarea>
+      </label>
+      <p id="wp-coords" class="coords"></p>
+      <div class="button-row">
+        <button type="button" id="wp-save" class="primary">Save waypoint</button>
+        <button type="button" id="wp-new">New</button>
+        <button type="button" id="wp-delete" class="danger" hidden>Delete</button>
+      </div>
+      <p id="wp-error" class="error" hidden></p>
+      <h3>Saved on this phone</h3>
+      <div id="wp-list" class="stack"></div>
+    </div>
+
+    <div id="panel-offline" class="panel-page" hidden>
+      <p class="help">Before a trip, save the area on the screen. Then the map, GPS, and waypoints still work with no signal. Leave this page open until the save finishes.</p>
+      <p id="off-size" class="coords"></p>
+      <label class="field">Name
+        <input id="off-name" type="text" maxlength="60" placeholder="Nebo Saturday">
+      </label>
+      <div class="zoom-row">
+        <label class="field">From zoom
+          <input id="off-min" type="number" min="8" max="16" inputmode="numeric">
+        </label>
+        <label class="field">To zoom
+          <input id="off-max" type="number" min="8" max="16" inputmode="numeric">
+        </label>
+      </div>
+      <label class="choice"><input type="checkbox" id="off-topo" checked> Topo pictures</label>
+      <label class="choice"><input type="checkbox" id="off-imagery" checked> Satellite pictures</label>
+      <label class="choice"><input type="checkbox" id="off-land" checked> Land ownership for this box</label>
+      <label class="choice"><input type="checkbox" id="off-streams" checked> Streams for this box</label>
+      <label class="choice"><input type="checkbox" id="off-parcels"> Property lines (small areas only)</label>
+      <p id="off-estimate" class="coords"></p>
+      <div class="button-row">
+        <button type="button" id="off-save" class="primary">Save this area</button>
+        <button type="button" id="off-cancel" class="danger" hidden>Cancel</button>
+      </div>
+      <div id="off-progress" class="progress" hidden>
+        <div class="progress-track"><div id="off-bar"></div></div>
+        <p id="off-progress-text"></p>
+      </div>
+      <p id="off-message" class="help"></p>
+      <p id="off-storage" class="fine-print"></p>
+      <div class="button-row">
+        <button type="button" id="off-keep">Keep saved maps on this phone</button>
+        <button type="button" id="off-install" hidden>Install app</button>
+        <button type="button" id="off-clear">Clear viewed tiles only</button>
+      </div>
+      <h3>Saved areas</h3>
+      <div id="off-list" class="stack"></div>
+      <h3>iPhone and limits</h3>
+      <p class="fine-print">
+        Safari can erase saved maps after about a week if you do not open the
+        site, and sooner if the phone is low on space. Add Utah Outdoors to
+        your Home Screen (Share, then Add to Home Screen) and open it from
+        that icon. Downloads stop if you lock the phone or leave the page.
+        GPS on a laptop often needs Wi-Fi, so a phone is the right tool in
+        the field. This is not a native app and does not use an Apple
+        developer account.
+      </p>
+    </div>
+
+    <div id="panel-fish" class="panel-page" hidden>
+      <p id="fish-about" class="help"></p>
+      <label class="field">Search
+        <input id="fish-search" type="search" placeholder="Water, county, or species" autocomplete="off">
+      </label>
+      <p id="fish-count" class="coords"></p>
+      <div id="fish-list" class="stack"></div>
+    </div>
+  </section>
+
+  <script src="vendor/leaflet/leaflet.js"></script>
+  <script src="js/config.js"></script>
+  <script src="js/arcgis.js"></script>
+  <script src="js/waypoints.js"></script>
+  <script src="js/stocking.js"></script>
+  <script src="js/offline.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

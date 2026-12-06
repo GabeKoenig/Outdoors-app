@@ -140,7 +140,32 @@ window.Offline = (function () {
     tiles.forEach(function (tile) {
       bytes += UTAH.tileBytes[tile.kind] || 32000;
     });
-    return { tiles: tiles.length, bytes: bytes };
+    return { tiles: tiles.length, bytes: bytes, measured: false };
+  }
+
+  // Download a few real pictures so the megabyte number is not only a guess.
+  async function measure(bounds, minZ, maxZ, kinds) {
+    const rough = estimate(bounds, minZ, maxZ, kinds);
+    if (!rough.tiles || !navigator.onLine) return rough;
+    const tiles = planTiles(bounds, minZ, maxZ, kinds);
+    const step = Math.max(1, Math.floor(tiles.length / 4));
+    const sample = [];
+    for (let i = 0; i < tiles.length && sample.length < 4; i += step) sample.push(tiles[i]);
+    let total = 0;
+    let counted = 0;
+    for (let i = 0; i < sample.length; i += 1) {
+      try {
+        const response = await fetch(sample[i].url, { mode: "cors", credentials: "omit" });
+        if (!response.ok) continue;
+        const size = await blobSize(response);
+        if (size > 400) {
+          total += size;
+          counted += 1;
+        }
+      } catch (error) { /* keep the rough estimate */ }
+    }
+    if (!counted) return rough;
+    return { tiles: rough.tiles, bytes: Math.round((total / counted) * rough.tiles), measured: true };
   }
 
   function viewMiles(bounds) {
@@ -167,44 +192,141 @@ window.Offline = (function () {
     return { request: request, response: response };
   }
 
+  function boundsObject(bounds) {
+    return {
+      west: bounds.getWest(),
+      south: bounds.getSouth(),
+      east: bounds.getEast(),
+      north: bounds.getNorth(),
+    };
+  }
+
+  function boundsFromRecord(record) {
+    return L.latLngBounds(
+      [record.bounds.south, record.bounds.west],
+      [record.bounds.north, record.bounds.east]
+    );
+  }
+
+  function wasCancelled(signal, error) {
+    return (signal && signal.aborted) || (error && (error.name === "AbortError" || error.message === "cancelled"));
+  }
+
+  // Downloads map pictures first, then the shapes. If it stops early, the
+  // area stays in the list as incomplete and Retry continues where it left off.
   async function saveArea(options, progress) {
-    const bounds = options.bounds;
-    const minZ = Math.min(options.minZ, options.maxZ);
-    const maxZ = Math.max(options.minZ, options.maxZ);
-    const kinds = options.kinds && options.kinds.length ? options.kinds : ["topo"];
+    const signal = options.signal;
+    let previous = null;
+    if (options.id) {
+      const areas = await allAreas();
+      previous = areas.find(function (area) { return area.id === options.id; }) || null;
+    }
+
+    const bounds = previous ? boundsFromRecord(previous) : options.bounds;
+    const minZ = previous ? previous.minZ : Math.min(options.minZ, options.maxZ);
+    const maxZ = previous ? previous.maxZ : Math.max(options.minZ, options.maxZ);
+    const kinds = previous
+      ? (previous.kinds || ["topo"])
+      : (options.kinds && options.kinds.length ? options.kinds : ["topo"]);
+    const include = previous ? (previous.include || {}) : (options.include || {});
+    const name = (previous && previous.name) || options.name || "Saved map";
+    const id = previous ? previous.id : ("area-" + Date.now().toString(36));
+    const created = previous ? previous.created : new Date().toISOString();
     const tiles = planTiles(bounds, minZ, maxZ, kinds);
+
     if (!tiles.length) {
       throw new Error("That view has no tiles to save. Zoom in a little and try again.");
     }
-    if (tiles.length > UTAH.maxTiles) {
+    if (!previous && tiles.length > UTAH.maxTiles) {
       throw new Error(
-        "That would be " + tiles.length.toLocaleString() + " pictures. The limit is "
+        "That would be " + tiles.length.toLocaleString() + " tiles. The limit is "
         + UTAH.maxTiles.toLocaleString()
         + ". Zoom in, or use a shorter zoom range (for example 12 to 14)."
       );
     }
 
-    const signal = options.signal;
     const savedCache = await caches.open(TILE_SAVED);
     const browsedCache = await caches.open(TILE_BROWSED);
-    const notes = [];
-    const tileUrls = [];
-    const freshUrls = [];
+    const already = new Set();
+    const oldUrls = previous ? (previous.tileUrls || []) : [];
+    for (let i = 0; i < oldUrls.length; i += 1) {
+      if (await savedCache.match(oldUrls[i])) already.add(oldUrls[i]);
+    }
+
+    const notes = (previous && previous.status === "incomplete") ? [] : ((previous && previous.notes) || []).slice();
+    if (!previous) notes.length = 0;
+    const tileUrls = oldUrls.filter(function (url) { return already.has(url); });
     let bytes = 0;
+    oldUrls.forEach(function (url) {
+      if (already.has(url)) bytes += UTAH.tileBytes[url.indexOf("USGSImageryOnly") >= 0 ? "imagery" : "topo"] || 32000;
+    });
     let done = 0;
     let failed = 0;
     let cursor = 0;
+    const savedLayers = Object.assign({
+      land: false,
+      streams: false,
+      parcels: false,
+      trails: false,
+    }, previous && previous.savedLayers);
+    let land = (previous && previous.land) || [];
+    let streams = (previous && previous.streams) || [];
+    let parcels = (previous && previous.parcels) || [];
+    let trails = (previous && previous.trails) || [];
+    let forestRoads = (previous && previous.forestRoads) || [];
+    let trailheads = (previous && previous.trailheads) || [];
+    let writing = Promise.resolve();
+
+    function snapshot(status) {
+      return {
+        id: id,
+        name: name,
+        created: created,
+        updated: new Date().toISOString(),
+        status: status,
+        bounds: boundsObject(bounds),
+        minZ: minZ,
+        maxZ: maxZ,
+        kinds: kinds,
+        include: include,
+        tilePlanned: tiles.length,
+        tileCount: tileUrls.length,
+        tileFailed: failed,
+        bytes: bytes,
+        tileUrls: tileUrls.slice(),
+        savedLayers: {
+          land: savedLayers.land,
+          streams: savedLayers.streams,
+          parcels: savedLayers.parcels,
+          trails: savedLayers.trails,
+        },
+        land: land,
+        streams: streams,
+        parcels: parcels,
+        trails: trails,
+        forestRoads: forestRoads,
+        trailheads: trailheads,
+        notes: notes.slice(),
+      };
+    }
+
+    function checkpoint(status) {
+      const copy = snapshot(status);
+      writing = writing.then(function () { return putStore("areas", copy); });
+      return writing;
+    }
 
     function report(message) {
-      if (progress) {
-        progress({
-          done: done,
-          total: tiles.length,
-          message: message,
-          bytes: bytes,
-        });
-      }
+      if (!progress) return;
+      progress({
+        done: done,
+        total: tiles.length,
+        message: message,
+        bytes: bytes,
+      });
     }
+
+    await checkpoint("incomplete");
 
     async function nextTile() {
       while (cursor < tiles.length) {
@@ -213,32 +335,35 @@ window.Offline = (function () {
         cursor += 1;
         const tile = tiles[index];
         try {
+          if (already.has(tile.url)) {
+            done += 1;
+            if (done % 12 === 0) report("Pictures " + done + " of " + tiles.length + " · " + formatBytes(bytes));
+            continue;
+          }
           let response = await savedCache.match(tile.url);
-          let fresh = false;
           if (!response) {
             const browsed = await browsedCache.match(tile.url);
             if (browsed) {
               await savedCache.put(tile.url, browsed.clone());
               response = browsed;
-              fresh = true;
             }
           }
           if (!response) {
             const downloaded = await downloadTile(tile.url, signal);
             await savedCache.put(downloaded.request, downloaded.response.clone());
             response = downloaded.response;
-            fresh = true;
           }
           bytes += await blobSize(response);
           tileUrls.push(tile.url);
-          if (fresh) freshUrls.push(tile.url);
+          already.add(tile.url);
         } catch (error) {
-          if (signal && signal.aborted) throw new Error("cancelled");
+          if (wasCancelled(signal, error)) throw new Error("cancelled");
           failed += 1;
         }
         done += 1;
         if (done === tiles.length || done % 8 === 0) {
-          report("Saving map pictures " + done + " of " + tiles.length);
+          report("Pictures " + done + " of " + tiles.length + " · " + formatBytes(bytes));
+          if (done % 40 === 0) await checkpoint("incomplete");
         }
       }
     }
@@ -246,128 +371,119 @@ window.Offline = (function () {
     const workers = [];
     const pool = Math.min(6, tiles.length);
     for (let i = 0; i < pool; i += 1) workers.push(nextTile());
-
     try {
       await Promise.all(workers);
     } catch (error) {
-      await Promise.all(freshUrls.map(function (url) { return savedCache.delete(url); }));
-      if (error && error.message === "cancelled") {
-        throw new Error("Save cancelled. Nothing from this try was kept.");
+      if (wasCancelled(signal, error) || (error && error.message === "cancelled")) {
+        notes.push("Save stopped. Tap Retry to continue.");
+        await checkpoint("incomplete");
+        throw new Error("Save stopped. What finished is kept. Tap Retry on this area to continue.");
       }
-      throw error;
+      notes.push("The download stopped early. Tap Retry to continue.");
+      await checkpoint("incomplete");
+      throw new Error("The download stopped. Tap Retry on this area to continue.");
     }
 
-    if (failed && failed === tiles.length) {
-      throw new Error("None of the map pictures downloaded. Check your connection and try again.");
-    }
     if (failed) {
-      notes.push(failed + " map pictures did not download. The rest were saved.");
+      notes.push(failed + " pictures still need to download. Tap Retry to finish them.");
     }
 
-    const detailZoom = Math.min(maxZ, minZ + 2);
-    const box = L.latLngBounds(
-      [bounds.getSouth(), bounds.getWest()],
-      [bounds.getNorth(), bounds.getEast()]
-    );
-    let land = [];
-    let streams = [];
-    let parcels = [];
+    const detailZoom = Math.min(maxZ, Math.max(minZ, minZ + 2));
+    const box = bounds;
 
-    function cancelled(error) {
-      return (signal && signal.aborted) || (error && error.name === "AbortError") || (error && error.message === "cancelled");
-    }
-
-    async function forgetFresh() {
-      await Promise.all(freshUrls.map(function (url) { return savedCache.delete(url); }));
-    }
-
-    if (options.include && options.include.land) {
-      report("Saving land ownership…");
+    async function keepLayer(label, flag, loader) {
+      if (!include[flag] || savedLayers[flag]) return;
+      report("Saving " + label + "…");
       try {
+        const loaded = await loader();
+        savedLayers[flag] = true;
+        return loaded;
+      } catch (error) {
+        if (wasCancelled(signal, error)) {
+          notes.push("Save stopped. Tap Retry to continue.");
+          await checkpoint("incomplete");
+          throw new Error("Save stopped. What finished is kept. Tap Retry on this area to continue.");
+        }
+        notes.push(label + " did not save. Tap Retry to try again.");
+        return null;
+      }
+    }
+
+    if (include.land && !savedLayers.land) {
+      const loaded = await keepLayer("land ownership", "land", async function () {
         const result = await ArcGIS.land(box, detailZoom, signal);
         land = result.features;
-        if (result.incomplete) {
-          notes.push("Land ownership was only partly saved. Use a smaller area if a piece looks missing.");
-        }
-      } catch (error) {
-        if (cancelled(error)) {
-          await forgetFresh();
-          throw new Error("Save cancelled. Nothing from this try was kept.");
-        }
-        notes.push("Land ownership did not save.");
-      }
+        if (result.incomplete) notes.push("Land ownership was only partly saved.");
+        return true;
+      });
+      if (loaded) savedLayers.land = true;
     }
 
-    if (options.include && options.include.streams) {
-      report("Saving streams…");
-      try {
+    if (include.streams && !savedLayers.streams) {
+      const loaded = await keepLayer("streams", "streams", async function () {
         const result = await ArcGIS.streams(box, Math.max(detailZoom, UTAH.streamDetailZoom), signal);
         streams = result.features;
-        if (result.incomplete) {
-          notes.push("Some small streams were left out. Zoom in and save that spot again if you need every creek.");
-        }
-      } catch (error) {
-        if (cancelled(error)) {
-          await forgetFresh();
-          throw new Error("Save cancelled. Nothing from this try was kept.");
-        }
-        notes.push("Streams did not save.");
-      }
+        if (result.incomplete) notes.push("Some small streams were left out.");
+        return true;
+      });
+      if (loaded) savedLayers.streams = true;
     }
 
-    if (options.include && options.include.parcels) {
+    if (include.parcels && !savedLayers.parcels) {
       const parcelTiles = planTiles(box, UTAH.parcelZoom, UTAH.parcelZoom, ["topo"]).length;
       if (maxZ < UTAH.parcelZoom) {
         notes.push("Property lines were not saved. Include zoom " + UTAH.parcelZoom + " or closer.");
+        savedLayers.parcels = true;
       } else if (parcelTiles > 48) {
-        notes.push("This area is too big for property lines. Zoom to the spot you care about and save again with property lines checked.");
+        notes.push("This area is too big for property lines. Save a smaller spot with property lines checked.");
+        savedLayers.parcels = true;
       } else {
-        report("Saving property lines…");
-        try {
+        const loaded = await keepLayer("property lines", "parcels", async function () {
           const result = await ArcGIS.parcels(box, signal);
           parcels = result.features;
-          if (result.incomplete) notes.push("Some property lines were left out. Zoom in closer and save that spot.");
-        } catch (error) {
-          if (cancelled(error)) {
-            await forgetFresh();
-            throw new Error("Save cancelled. Nothing from this try was kept.");
-          }
-          notes.push("Property lines did not save.");
-        }
+          if (result.incomplete) notes.push("Some property lines were left out.");
+          return true;
+        });
+        if (loaded) savedLayers.parcels = true;
       }
     }
 
-    const record = {
-      id: "area-" + Date.now().toString(36),
-      name: options.name || "Saved map",
-      created: new Date().toISOString(),
-      bounds: {
-        west: bounds.getWest(),
-        south: bounds.getSouth(),
-        east: bounds.getEast(),
-        north: bounds.getNorth(),
-      },
-      minZ: minZ,
-      maxZ: maxZ,
-      kinds: kinds,
-      tileCount: tileUrls.length,
-      tileFailed: failed,
-      bytes: bytes,
-      tileUrls: tileUrls,
-      land: land,
-      streams: streams,
-      parcels: parcels,
-      notes: notes,
-    };
-
-    try {
-      await putStore("areas", record);
-    } catch (error) {
-      await Promise.all(freshUrls.map(function (url) { return savedCache.delete(url); }));
-      throw new Error("The phone ran out of room before the area could be stored.");
+    if (include.trails && !savedLayers.trails) {
+      const loaded = await keepLayer("trails", "trails", async function () {
+        const ugrc = await ArcGIS.trails(box, Math.max(detailZoom, UTAH.trailZoom), signal);
+        const usfs = await ArcGIS.usfsTrails(box, Math.max(detailZoom, UTAH.trailZoom), signal);
+        trails = ArcGIS.combineTrails(ugrc.features, usfs.features);
+        const roads = await ArcGIS.forestRoads(box, Math.max(detailZoom, UTAH.forestRoadZoom), signal);
+        forestRoads = roads.features;
+        const heads = await ArcGIS.trailheads(signal);
+        trailheads = heads.filter(function (feature) {
+          const coords = feature.geometry && feature.geometry.coordinates;
+          if (!coords) return false;
+          return box.contains(L.latLng(coords[1], coords[0]));
+        });
+        if (ugrc.incomplete || usfs.incomplete || roads.incomplete) {
+          notes.push("Some trails were left out. Save a smaller area if one is missing.");
+        }
+        return true;
+      });
+      if (loaded) savedLayers.trails = true;
     }
 
-    report("Saved");
+    const finished = failed === 0
+      && (!include.land || savedLayers.land)
+      && (!include.streams || savedLayers.streams)
+      && (!include.parcels || savedLayers.parcels)
+      && (!include.trails || savedLayers.trails);
+    const status = finished ? "complete" : "incomplete";
+    let record;
+    try {
+      record = snapshot(status);
+      await checkpoint(status);
+      await writing;
+    } catch (error) {
+      throw new Error("The phone ran out of room before the area could be stored. Tap Retry to continue.");
+    }
+    report(status === "complete" ? "Saved" : "Part of this area still needs to download");
     return record;
   }
 
@@ -402,13 +518,26 @@ window.Offline = (function () {
     const land = [];
     const streams = [];
     const parcels = [];
+    const trails = [];
+    const forestRoads = [];
+    const trailheads = [];
     areas.forEach(function (area) {
       if (!area.bounds || !intersects(bounds, area.bounds)) return;
       (area.land || []).forEach(function (feature) { land.push(feature); });
       (area.streams || []).forEach(function (feature) { streams.push(feature); });
       (area.parcels || []).forEach(function (feature) { parcels.push(feature); });
+      (area.trails || []).forEach(function (feature) { trails.push(feature); });
+      (area.forestRoads || []).forEach(function (feature) { forestRoads.push(feature); });
+      (area.trailheads || []).forEach(function (feature) { trailheads.push(feature); });
     });
-    return { land: land, streams: streams, parcels: parcels };
+    return {
+      land: land,
+      streams: streams,
+      parcels: parcels,
+      trails: trails,
+      forestRoads: forestRoads,
+      trailheads: trailheads,
+    };
   }
 
   async function storageInfo() {
@@ -442,7 +571,7 @@ window.Offline = (function () {
     if (!bytes) return "0 MB";
     const mb = bytes / (1024 * 1024);
     if (mb < 10) return mb.toFixed(1) + " MB";
-    return Math.round(mb) + " MB";
+    return Math.round(mb).toLocaleString() + " MB";
   }
 
   return {
@@ -450,6 +579,7 @@ window.Offline = (function () {
     TILE_BROWSED: TILE_BROWSED,
     planTiles: planTiles,
     estimate: estimate,
+    measure: measure,
     viewMiles: viewMiles,
     saveArea: saveArea,
     listAreas: allAreas,
@@ -463,3 +593,4 @@ window.Offline = (function () {
     formatBytes: formatBytes,
   };
 })();
+

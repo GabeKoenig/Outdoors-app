@@ -14,6 +14,9 @@ window.UTAH = {
   parcelZoom: 16,
   // Named rivers at a county view. Small creeks once you zoom in.
   streamDetailZoom: 12,
+  // Trails are noisy at a county-wide view. Forest roads even more so.
+  trailZoom: 11,
+  forestRoadZoom: 12,
 
   // Hard stop so a "save the whole state" tap cannot fill the phone.
   maxTiles: 4000,
@@ -31,6 +34,12 @@ window.UTAH = {
     hunts: "https://services.arcgis.com/ZzrwjTRez6FJiOq4/arcgis/rest/services/WMUs/FeatureServer/0/query",
     gauges: "https://waterservices.usgs.gov/nwis/iv/?format=json&stateCd=ut&parameterCd=00060&siteStatus=active",
     stocking: "data/fish-stocking.json",
+    // Statewide trails compiled by UGRC. Many Forest Service trails are in here.
+    trails: "https://services1.arcgis.com/99lidPhWCzftIe9K/arcgis/rest/services/TrailsAndPathways/FeatureServer/0/query",
+    trailheads: "https://services1.arcgis.com/99lidPhWCzftIe9K/arcgis/rest/services/UtahTrailheads/FeatureServer/0/query",
+    // National Forest System trails and roads. Public, no key.
+    usfsTrails: "https://apps.fs.usda.gov/arcx/rest/services/EDW/EDW_TrailNFSPublish_01/MapServer/0/query",
+    usfsRoads: "https://apps.fs.usda.gov/arcx/rest/services/EDW/EDW_RoadBasic_01/MapServer/0/query",
   },
 
   // st_sym codes come from the SITLA / UGRC land ownership service.

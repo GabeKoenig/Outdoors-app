@@ -2,7 +2,7 @@
 // It saves the app files and any map tiles the page asks it to keep.
 // It cannot stop an iPhone from deleting that storage later. Read the README.
 
-const VERSION = "v1";
+const VERSION = "v2";
 const SHELL = "shell-" + VERSION;
 const TILE_SAVED = "tiles-saved";
 const TILE_BROWSED = "tiles-browsed";

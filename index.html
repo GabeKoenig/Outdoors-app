@@ -55,6 +55,9 @@
         <label class="choice"><input type="checkbox" id="layer-parcels" checked> Property lines (when zoomed in)</label>
         <label class="choice"><input type="checkbox" id="layer-hunts" checked> Hunt units</label>
         <label class="choice"><input type="checkbox" id="layer-streams" checked> Streams and rivers</label>
+        <label class="choice"><input type="checkbox" id="layer-trails" checked> Trails</label>
+        <label class="choice"><input type="checkbox" id="layer-trailheads" checked> Trailheads</label>
+        <label class="choice"><input type="checkbox" id="layer-roads" checked> Forest roads</label>
         <label class="choice"><input type="checkbox" id="layer-gauges" checked> Streamflow gauges</label>
         <label class="choice"><input type="checkbox" id="layer-stocking" checked> Fish stocking</label>
         <label class="choice"><input type="checkbox" id="layer-waypoints" checked> Waypoints</label>
@@ -68,7 +71,8 @@
       </p>
       <p class="fine-print">
         Maps: USGS National Map. Land: Utah Trust Lands / UGRC.
-        Hunt units: Utah DWR. Flows: USGS. Fish stocking: Utah DWR snapshot.
+        Trails: UGRC and U.S. Forest Service. Hunt units: Utah DWR.
+        Flows: USGS. Fish stocking: Utah DWR snapshot.
       </p>
     </div>
 
@@ -112,8 +116,9 @@
       <label class="choice"><input type="checkbox" id="off-imagery" checked> Satellite pictures</label>
       <label class="choice"><input type="checkbox" id="off-land" checked> Land ownership for this box</label>
       <label class="choice"><input type="checkbox" id="off-streams" checked> Streams for this box</label>
+      <label class="choice"><input type="checkbox" id="off-trails" checked> Trails, trailheads, and forest roads</label>
       <label class="choice"><input type="checkbox" id="off-parcels"> Property lines (small areas only)</label>
-      <p id="off-estimate" class="coords"></p>
+      <p id="off-estimate" class="coords">Estimate appears here before the download starts.</p>
       <div class="button-row">
         <button type="button" id="off-save" class="primary">Save this area</button>
         <button type="button" id="off-cancel" class="danger" hidden>Cancel</button>

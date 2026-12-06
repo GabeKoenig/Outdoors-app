@@ -340,12 +340,111 @@ window.ArcGIS = (function () {
     return best;
   }
 
+  function lineQuery(endpoint, bounds, zoom, where, outFields, signal, pages) {
+    return queryPages(endpoint, {
+      f: "json",
+      where: where,
+      geometry: envelope(bounds),
+      geometryType: "esriGeometryEnvelope",
+      inSR: 4326,
+      outSR: 4326,
+      spatialRel: "esriSpatialRelIntersects",
+      outFields: outFields,
+      returnGeometry: true,
+      geometryPrecision: 5,
+      maxAllowableOffset: simplifyForZoom(zoom),
+    }, signal, pages || 4);
+  }
+
+  // Existing trails and paths. Sidewalks are left out so town blocks stay readable.
+  async function trails(bounds, zoom, signal) {
+    const result = await lineQuery(
+      UTAH.services.trails,
+      bounds,
+      zoom,
+      "Status='EXISTING' AND (Class IS NULL OR Class<>'Sidewalk')",
+      "PrimaryName,DesignatedUses,Class,CartoCode,HorseAllowed,MotorizedAllowed,HikeDifficulty,BikeDifficulty,OwnerSteward,Shape__Length",
+      signal,
+      4
+    );
+    const features = toFeatures(result.features);
+    features.forEach(function (feature) { feature.properties._source = "ugrc"; });
+    return { features: features, incomplete: result.incomplete };
+  }
+
+  async function usfsTrails(bounds, zoom, signal) {
+    const result = await lineQuery(
+      UTAH.services.usfsTrails,
+      bounds,
+      zoom,
+      "1=1",
+      "trail_name,trail_no,trail_type,gis_miles,hiker_pedestrian_managed,bicycle_managed,pack_saddle_managed,motorcycle_managed",
+      signal,
+      3
+    );
+    const features = toFeatures(result.features);
+    features.forEach(function (feature) { feature.properties._source = "usfs"; });
+    return { features: features, incomplete: result.incomplete };
+  }
+
+  async function forestRoads(bounds, zoom, signal) {
+    const result = await lineQuery(
+      UTAH.services.usfsRoads,
+      bounds,
+      zoom,
+      "route_status LIKE 'EX%'",
+      "name,id,route_status,oper_maint_level,seg_length",
+      signal,
+      3
+    );
+    const features = toFeatures(result.features);
+    features.forEach(function (feature) { feature.properties._source = "road"; });
+    return { features: features, incomplete: result.incomplete };
+  }
+
+  function normTrailName(value) {
+    return String(value || "").toUpperCase().replace(/[^A-Z0-9]+/g, " ").replace(/\s+/g, " ").trim();
+  }
+
+  // Keep a Forest Service line only when the statewide layer does not already
+  // have that trail name, so the same path is not drawn twice.
+  function combineTrails(ugrcFeatures, usfsFeatures) {
+    const names = {};
+    (ugrcFeatures || []).forEach(function (feature) {
+      const name = normTrailName(feature.properties && feature.properties.PrimaryName);
+      if (name) names[name] = true;
+    });
+    const extra = (usfsFeatures || []).filter(function (feature) {
+      const name = normTrailName(feature.properties && feature.properties.trail_name);
+      return name && !names[name];
+    });
+    return (ugrcFeatures || []).concat(extra);
+  }
+
+  async function trailheads(signal) {
+    const result = await queryPages(UTAH.services.trailheads, {
+      f: "json",
+      where: "1=1",
+      outFields: "PrimaryName,Features,PrimaryMaintenance,InfoURL",
+      returnGeometry: true,
+      outSR: 4326,
+    }, signal, 2);
+    const features = toFeatures(result.features);
+    features.forEach(function (feature) { feature.properties._source = "trailhead"; });
+    return features;
+  }
+
   return {
     land: land,
     streams: streams,
     parcels: parcels,
     huntUnits: huntUnits,
     gauges: gauges,
+    trails: trails,
+    usfsTrails: usfsTrails,
+    forestRoads: forestRoads,
+    trailheads: trailheads,
+    combineTrails: combineTrails,
     smallestHit: smallestHit,
     envelope: envelope,
     simplifyForZoom: simplifyForZoom,
